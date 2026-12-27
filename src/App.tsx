@@ -172,12 +172,9 @@ function MainAppContent() {
   const applyMatchInState = (match: MatchEvent) => {
     setMatches((prev) => {
       const idx = prev.findIndex((m) => m.id === match.id);
-      if (idx >= 0) {
-        const copy = [...prev];
-        copy[idx] = match;
-        return copy;
-      }
-      return [match, ...prev];
+      const next = idx >= 0 ? prev.map((m, i) => (i === idx ? match : m)) : [...prev, match];
+      next.sort((a, b) => (a.date > b.date ? 1 : -1));
+      return next;
     });
   };
 

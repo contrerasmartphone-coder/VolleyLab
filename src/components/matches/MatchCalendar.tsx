@@ -51,6 +51,9 @@ export const MatchCalendar: React.FC<MatchCalendarProps> = ({
   const [filterType, setFilterType] = useState<'all' | 'upcoming' | 'past'>('all');
   const [selectedMatch, setSelectedMatch] = useState<MatchEvent | null>(null);
   const [showAddMatchModal, setShowAddMatchModal] = useState(false);
+  const [editingMatch, setEditingMatch] = useState<MatchEvent | null>(null);
+  const [isSavingMatch, setIsSavingMatch] = useState(false);
+  const [isEditingScore, setIsEditingScore] = useState(false);
   const [activeTabModal, setActiveTabModal] = useState<'callups' | 'score' | 'scout'>('callups');
 
   const activeSelectedMatch = useMemo(() => {
@@ -58,8 +61,7 @@ export const MatchCalendar: React.FC<MatchCalendarProps> = ({
     return matches.find((m) => m.id === selectedMatch.id) ?? selectedMatch;
   }, [matches, selectedMatch]);
 
-  // Form states for new match
-  const [newMatchData, setNewMatchData] = useState<Partial<MatchEvent>>({
+  const getDefaultMatchForm = (): Partial<MatchEvent> => ({
     date: new Date(Date.now() + 5 * 24 * 60 * 60 * 1000).toISOString().split('T')[0],
     time: '18:30',
     category: 'Serie C Maschile',
@@ -72,6 +74,36 @@ export const MatchCalendar: React.FC<MatchCalendarProps> = ({
     callUpStatus: 'bozza',
     convocati: [],
   });
+
+  // Form states for new / edited match
+  const [newMatchData, setNewMatchData] = useState<Partial<MatchEvent>>(getDefaultMatchForm);
+
+  const openCreateMatchModal = () => {
+    setEditingMatch(null);
+    setNewMatchData(getDefaultMatchForm());
+    setShowAddMatchModal(true);
+  };
+
+  const openEditMatchModal = (match: MatchEvent) => {
+    setEditingMatch(match);
+    setNewMatchData({
+      date: match.date,
+      time: match.time,
+      category: match.category || 'Serie C Maschile',
+      championship: match.championship || '',
+      round: match.round || '',
+      opponent: match.opponent || '',
+      isHome: Boolean(match.isHome),
+      locationName: match.locationName || '',
+      locationAddress: match.locationAddress || '',
+    });
+    setShowAddMatchModal(true);
+  };
+
+  const closeMatchFormModal = () => {
+    setShowAddMatchModal(false);
+    setEditingMatch(null);
+  };
 
   const currentAthleteId = currentUser?.role === 'athlete' ? currentUser.athleteId : null;
 
@@ -205,6 +237,7 @@ export const MatchCalendar: React.FC<MatchCalendarProps> = ({
       }));
       onSyncMatchState?.(updatedMatch);
       setSelectedMatch(updatedMatch);
+      setIsEditingScore(false);
       showToast({
         message: `Risultato e tabellino partita salvati con successo!`,
         type: 'success',
@@ -217,45 +250,71 @@ export const MatchCalendar: React.FC<MatchCalendarProps> = ({
     }
   };
 
-  // Handle Create Match Submit
-  const handleCreateMatchSubmit = async (e: React.FormEvent) => {
+  // Handle Create or Edit Match Submit
+  const handleSaveMatchFormSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newMatchData.opponent || !newMatchData.date) return;
+    if (!newMatchData.opponent?.trim() || !newMatchData.date) return;
 
-    const created: MatchEvent = {
-      id: `match-${Date.now()}`,
-      date: newMatchData.date || new Date().toISOString().split('T')[0],
-      time: newMatchData.time || '18:00',
-      category: newMatchData.category || 'Serie C Maschile',
-      championship: newMatchData.championship || 'Campionato Regionale FIPAV',
-      round: newMatchData.round || 'Prossima Giornata',
-      opponent: newMatchData.opponent || 'Avversario',
-      isHome: Boolean(newMatchData.isHome),
-      locationName: newMatchData.locationName || 'PalaVolley',
-      locationAddress: newMatchData.locationAddress || 'Via dello Sport',
-      callUpStatus: 'bozza',
-      convocati: [],
-    };
-
+    setIsSavingMatch(true);
     try {
-      await onSaveMatch(created);
-      showToast({
-        message: `Nuova partita contro ${created.opponent} aggiunta al calendario!`,
-        type: 'success',
-      });
-      setShowAddMatchModal(false);
-      setActiveTabModal('callups');
-      setSelectedMatch(created);
-      setNewMatchData((prev) => ({
-        ...prev,
-        opponent: '',
-        convocati: [],
-      }));
+      if (editingMatch) {
+        const updatedPatch = {
+          date: newMatchData.date || editingMatch.date,
+          time: newMatchData.time || editingMatch.time,
+          category: newMatchData.category?.trim() || editingMatch.category || 'Serie C Maschile',
+          championship: newMatchData.championship?.trim() || '',
+          round: newMatchData.round?.trim() || '',
+          opponent: newMatchData.opponent.trim(),
+          isHome: Boolean(newMatchData.isHome),
+          locationName: newMatchData.locationName?.trim() || '',
+          locationAddress: newMatchData.locationAddress?.trim() || '',
+        };
+
+        const updatedMatch = await mutateMatchEventAtomic(editingMatch.id, () => updatedPatch);
+        onSyncMatchState?.(updatedMatch);
+        if (selectedMatch?.id === updatedMatch.id) {
+          setSelectedMatch(updatedMatch);
+        }
+        showToast({
+          message: `Partita contro ${updatedMatch.opponent} aggiornata con successo!`,
+          type: 'success',
+        });
+        closeMatchFormModal();
+      } else {
+        const created: MatchEvent = {
+          id: `match-${Date.now()}`,
+          date: newMatchData.date || new Date().toISOString().split('T')[0],
+          time: newMatchData.time || '18:00',
+          category: newMatchData.category?.trim() || 'Serie C Maschile',
+          championship: newMatchData.championship?.trim() || 'Campionato Regionale FIPAV',
+          round: newMatchData.round?.trim() || 'Prossima Giornata',
+          opponent: newMatchData.opponent.trim(),
+          isHome: Boolean(newMatchData.isHome),
+          locationName: newMatchData.locationName?.trim() || 'PalaVolley',
+          locationAddress: newMatchData.locationAddress?.trim() || 'Via dello Sport',
+          callUpStatus: 'bozza',
+          convocati: [],
+        };
+
+        await onSaveMatch(created);
+        showToast({
+          message: `Nuova partita contro ${created.opponent} aggiunta al calendario!`,
+          type: 'success',
+        });
+        closeMatchFormModal();
+        setActiveTabModal('callups');
+        setSelectedMatch(created);
+        setNewMatchData(getDefaultMatchForm());
+      }
     } catch {
       showToast({
-        message: 'Errore nel salvataggio della partita su Firestore. Riprova.',
+        message: editingMatch
+          ? 'Errore durante l\'aggiornamento della partita su Firestore. Riprova.'
+          : 'Errore nel salvataggio della partita su Firestore. Riprova.',
         type: 'error',
       });
+    } finally {
+      setIsSavingMatch(false);
     }
   };
 
@@ -278,8 +337,8 @@ export const MatchCalendar: React.FC<MatchCalendarProps> = ({
           {canManage && (
             <button
               id="add-match-button"
-              onClick={() => setShowAddMatchModal(true)}
-              className="flex items-center justify-center gap-2 px-4 py-2.5 bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 text-slate-950 text-xs font-bold rounded-xl shadow-lg shadow-amber-500/20 transition-all hover:scale-102"
+              onClick={openCreateMatchModal}
+              className="flex items-center justify-center gap-2 px-4 py-2.5 bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 text-slate-950 text-xs font-bold rounded-xl shadow-lg shadow-amber-500/20 transition-all hover:scale-102 cursor-pointer"
             >
               <Plus className="w-4 h-4" />
               Nuova Partita
@@ -480,6 +539,7 @@ export const MatchCalendar: React.FC<MatchCalendarProps> = ({
                 <button
                   id={`open-match-details-${match.id}`}
                   onClick={() => {
+                    setIsEditingScore(false);
                     setSelectedMatch(match);
                     setActiveTabModal('callups');
                   }}
@@ -489,29 +549,41 @@ export const MatchCalendar: React.FC<MatchCalendarProps> = ({
                   {canManage ? 'Convocazioni & Risultato' : 'Convocazioni & Info Gara'}
                 </button>
                 {canManage && (
-                  <button
-                    id={`open-match-scout-${match.id}`}
-                    onClick={() => {
-                      setSelectedMatch(match);
-                      setActiveTabModal('scout');
-                    }}
-                    className="flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl text-xs font-bold bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-500/30 transition-colors cursor-pointer shrink-0"
-                    title="Apri Scout Semplificato (Staff)"
-                  >
-                    <ClipboardCheck className="w-4 h-4" />
-                    Scout
-                    {(() => {
-                      const tot = (match.scoutSets || []).reduce(
-                        (acc, s) => acc + (s.events?.length || 0),
-                        0
-                      );
-                      return tot > 0 ? (
-                        <span className="px-1.5 py-0.2 rounded bg-amber-500 text-slate-950 text-[10px] font-black">
-                          {tot}
-                        </span>
-                      ) : null;
-                    })()}
-                  </button>
+                  <>
+                    <button
+                      id={`edit-match-${match.id}`}
+                      onClick={() => openEditMatchModal(match)}
+                      className="flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl text-xs font-bold bg-[#0b0e14] hover:bg-[#161b26] text-slate-200 hover:text-amber-300 border border-slate-700 hover:border-amber-500/40 transition-colors cursor-pointer shrink-0"
+                      title="Modifica dettagli partita"
+                    >
+                      <Edit2 className="w-3.5 h-3.5" />
+                      Modifica
+                    </button>
+                    <button
+                      id={`open-match-scout-${match.id}`}
+                      onClick={() => {
+                        setIsEditingScore(false);
+                        setSelectedMatch(match);
+                        setActiveTabModal('scout');
+                      }}
+                      className="flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl text-xs font-bold bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-500/30 transition-colors cursor-pointer shrink-0"
+                      title="Apri Scout Semplificato (Staff)"
+                    >
+                      <ClipboardCheck className="w-4 h-4" />
+                      Scout
+                      {(() => {
+                        const tot = (match.scoutSets || []).reduce(
+                          (acc, s) => acc + (s.events?.length || 0),
+                          0
+                        );
+                        return tot > 0 ? (
+                          <span className="px-1.5 py-0.2 rounded bg-amber-500 text-slate-950 text-[10px] font-black">
+                            {tot}
+                          </span>
+                        ) : null;
+                      })()}
+                    </button>
+                  </>
                 )}
                 {!canManage &&
                   match.scoutPublishedToAthletes &&
@@ -540,7 +612,10 @@ export const MatchCalendar: React.FC<MatchCalendarProps> = ({
       {activeSelectedMatch && (
         <div
           className="fixed inset-0 z-50 overflow-y-auto bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-3 sm:p-6 animate-in fade-in duration-200"
-          onClick={() => setSelectedMatch(null)}
+          onClick={() => {
+            setSelectedMatch(null);
+            setIsEditingScore(false);
+          }}
         >
           <div
             id="match-detail-modal"
@@ -562,6 +637,16 @@ export const MatchCalendar: React.FC<MatchCalendarProps> = ({
               </div>
 
               <div className="flex items-center gap-2">
+                {canManage && (
+                  <button
+                    id={`modal-edit-match-${activeSelectedMatch.id}`}
+                    onClick={() => openEditMatchModal(activeSelectedMatch)}
+                    className="p-2 text-slate-400 hover:text-amber-400 hover:bg-amber-500/10 rounded-xl transition-colors cursor-pointer"
+                    title="Modifica dettagli partita"
+                  >
+                    <Edit2 className="w-4 h-4" />
+                  </button>
+                )}
                 {canManage && onDeleteMatch && (
                   <button
                     onClick={async () => {
@@ -580,6 +665,7 @@ export const MatchCalendar: React.FC<MatchCalendarProps> = ({
                             type: 'info',
                           });
                           setSelectedMatch(null);
+                          setIsEditingScore(false);
                         } catch {
                           showToast({
                             message: 'Errore durante l\'eliminazione della partita su Firestore.',
@@ -595,8 +681,11 @@ export const MatchCalendar: React.FC<MatchCalendarProps> = ({
                   </button>
                 )}
                 <button
-                  onClick={() => setSelectedMatch(null)}
-                  className="p-2 text-slate-400 hover:text-white hover:bg-[#161b26] rounded-xl"
+                  onClick={() => {
+                    setSelectedMatch(null);
+                    setIsEditingScore(false);
+                  }}
+                  className="p-2 text-slate-400 hover:text-white hover:bg-[#161b26] rounded-xl cursor-pointer"
                 >
                   <X className="w-5 h-5" />
                 </button>
@@ -803,20 +892,32 @@ export const MatchCalendar: React.FC<MatchCalendarProps> = ({
               {/* TAB: SCORE & MATCH REPORT */}
               {activeTabModal === 'score' && (
                 <div className="space-y-6">
-                  {activeSelectedMatch.score ? (
+                  {activeSelectedMatch.score && !isEditingScore ? (
                     <div className="p-5 bg-[#0b0e14] rounded-2xl border border-slate-800 space-y-4">
-                      <div className="flex items-center justify-between">
+                      <div className="flex items-center justify-between gap-3">
                         <span className="text-xs font-bold uppercase tracking-wider text-slate-400">
                           Risultato Finale
                         </span>
-                        <span className="text-2xl font-black text-emerald-400">
-                          {activeSelectedMatch.score.setsHome} - {activeSelectedMatch.score.setsAway}
-                        </span>
+                        <div className="flex items-center gap-3">
+                          {canManage && (
+                            <button
+                              type="button"
+                              onClick={() => setIsEditingScore(true)}
+                              className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-bold bg-[#11141d] hover:bg-[#161b26] text-slate-300 hover:text-amber-300 border border-slate-700 hover:border-amber-500/40 transition-colors cursor-pointer"
+                            >
+                              <Edit2 className="w-3 h-3" />
+                              Modifica Risultato
+                            </button>
+                          )}
+                          <span className="text-2xl font-black text-emerald-400">
+                            {activeSelectedMatch.score.setsHome} - {activeSelectedMatch.score.setsAway}
+                          </span>
+                        </div>
                       </div>
 
                       <div>
                         <span className="text-xs text-slate-400 block font-medium mb-1">Parziali Set:</span>
-                        <div className="flex gap-2">
+                        <div className="flex flex-wrap gap-2">
                           {activeSelectedMatch.score.partialScores?.map((p, i) => (
                             <span key={i} className="px-3 py-1 bg-[#11141d] rounded-lg text-xs font-bold text-white border border-slate-800">
                               Set {i + 1}: {p}
@@ -836,7 +937,7 @@ export const MatchCalendar: React.FC<MatchCalendarProps> = ({
                     </div>
                   ) : canManage ? (
                     <form
-                      key={activeSelectedMatch.id}
+                      key={`${activeSelectedMatch.id}-${isEditingScore ? 'edit' : 'new'}`}
                       onSubmit={(e) => {
                         const target = e.target as any;
                         const setsHome = Number(target.setsHome.value);
@@ -859,7 +960,9 @@ export const MatchCalendar: React.FC<MatchCalendarProps> = ({
                     >
                       <h4 className="text-sm font-bold text-white flex items-center gap-2">
                         <Trophy className="w-4 h-4 text-amber-400" />
-                        Inserisci Risultato & Tabellino Finale
+                        {isEditingScore
+                          ? 'Modifica Risultato & Tabellino Finale'
+                          : 'Inserisci Risultato & Tabellino Finale'}
                       </h4>
 
                       <div className="grid grid-cols-2 gap-4">
@@ -872,6 +975,7 @@ export const MatchCalendar: React.FC<MatchCalendarProps> = ({
                             type="number"
                             min="0"
                             max="3"
+                            defaultValue={activeSelectedMatch.score?.setsHome ?? ''}
                             placeholder="0"
                             required
                             className="w-full bg-[#11141d] border border-slate-700 rounded-lg px-3 py-2 text-white font-bold"
@@ -886,6 +990,7 @@ export const MatchCalendar: React.FC<MatchCalendarProps> = ({
                             type="number"
                             min="0"
                             max="3"
+                            defaultValue={activeSelectedMatch.score?.setsAway ?? ''}
                             placeholder="0"
                             required
                             className="w-full bg-[#11141d] border border-slate-700 rounded-lg px-3 py-2 text-white font-bold"
@@ -898,6 +1003,7 @@ export const MatchCalendar: React.FC<MatchCalendarProps> = ({
                         <input
                           name="partials"
                           type="text"
+                          defaultValue={activeSelectedMatch.score?.partialScores?.join(', ') ?? ''}
                           placeholder="es. 25-22, 23-25, 25-18, 25-20"
                           className="w-full bg-[#11141d] border border-slate-700 rounded-lg px-3 py-2 text-white"
                         />
@@ -908,17 +1014,27 @@ export const MatchCalendar: React.FC<MatchCalendarProps> = ({
                         <textarea
                           name="report"
                           rows={3}
+                          defaultValue={activeSelectedMatch.score?.matchReport ?? ''}
                           placeholder="Commento sulla prestazione della squadra, punti chiave e decisioni tattiche..."
                           className="w-full bg-[#11141d] border border-slate-700 rounded-lg px-3 py-2 text-white"
                         />
                       </div>
 
-                      <div className="flex justify-end pt-2">
+                      <div className="flex justify-end gap-2 pt-2">
+                        {isEditingScore && (
+                          <button
+                            type="button"
+                            onClick={() => setIsEditingScore(false)}
+                            className="px-4 py-2 text-xs font-semibold text-slate-400 hover:text-white cursor-pointer"
+                          >
+                            Annulla
+                          </button>
+                        )}
                         <button
                           type="submit"
-                          className="px-5 py-2 text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-500 rounded-xl shadow-lg shadow-emerald-600/20"
+                          className="px-5 py-2 text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-500 rounded-xl shadow-lg shadow-emerald-600/20 cursor-pointer"
                         >
-                          Salva Risultato Finale
+                          {isEditingScore ? 'Salva Modifiche Risultato' : 'Salva Risultato Finale'}
                         </button>
                       </div>
                     </form>
@@ -963,11 +1079,11 @@ export const MatchCalendar: React.FC<MatchCalendarProps> = ({
         </div>
       )}
 
-      {/* Add New Match Modal */}
+      {/* Add / Edit Match Modal */}
       {showAddMatchModal && (
         <div
           className="fixed inset-0 z-50 overflow-y-auto bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4 animate-in fade-in duration-200"
-          onClick={() => setShowAddMatchModal(false)}
+          onClick={closeMatchFormModal}
         >
           <div
             id="add-match-modal-container"
@@ -976,12 +1092,29 @@ export const MatchCalendar: React.FC<MatchCalendarProps> = ({
           >
             <div className="flex items-center justify-between pb-3 border-b border-slate-800">
               <h2 className="text-lg font-bold text-white flex items-center gap-2">
-                <Calendar className="w-5 h-5 text-amber-400" />
-                Aggiungi Partita a Calendario
+                {editingMatch ? (
+                  <>
+                    <Edit2 className="w-5 h-5 text-amber-400" />
+                    Modifica Partita in Calendario
+                  </>
+                ) : (
+                  <>
+                    <Calendar className="w-5 h-5 text-amber-400" />
+                    Aggiungi Partita a Calendario
+                  </>
+                )}
               </h2>
+              <button
+                type="button"
+                onClick={closeMatchFormModal}
+                className="p-2 text-slate-400 hover:text-white hover:bg-[#161b26] rounded-xl cursor-pointer"
+                aria-label="Chiudi finestra"
+              >
+                <X className="w-5 h-5" />
+              </button>
             </div>
 
-            <form onSubmit={handleCreateMatchSubmit} className="space-y-4 text-xs">
+            <form onSubmit={handleSaveMatchFormSubmit} className="space-y-4 text-xs">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div className="sm:col-span-2">
                   <label className="block text-slate-400 mb-1 font-medium">Squadra Avversaria *</label>
@@ -989,7 +1122,7 @@ export const MatchCalendar: React.FC<MatchCalendarProps> = ({
                     type="text"
                     required
                     placeholder="es. ASD Volley Milano Stars"
-                    value={newMatchData.opponent}
+                    value={newMatchData.opponent || ''}
                     onChange={(e) => setNewMatchData({ ...newMatchData, opponent: e.target.value })}
                     className="w-full bg-[#0b0e14] border border-slate-800 rounded-xl px-3 py-2 text-white focus:outline-none focus:border-amber-500"
                   />
@@ -1000,7 +1133,7 @@ export const MatchCalendar: React.FC<MatchCalendarProps> = ({
                   <input
                     type="date"
                     required
-                    value={newMatchData.date}
+                    value={newMatchData.date || ''}
                     onChange={(e) => setNewMatchData({ ...newMatchData, date: e.target.value })}
                     className="w-full bg-[#0b0e14] border border-slate-800 rounded-xl px-3 py-2 text-white focus:outline-none focus:border-amber-500"
                   />
@@ -1011,8 +1144,19 @@ export const MatchCalendar: React.FC<MatchCalendarProps> = ({
                   <input
                     type="time"
                     required
-                    value={newMatchData.time}
+                    value={newMatchData.time || ''}
                     onChange={(e) => setNewMatchData({ ...newMatchData, time: e.target.value })}
+                    className="w-full bg-[#0b0e14] border border-slate-800 rounded-xl px-3 py-2 text-white focus:outline-none focus:border-amber-500"
+                  />
+                </div>
+
+                <div className="sm:col-span-2">
+                  <label className="block text-slate-400 mb-1 font-medium">Categoria</label>
+                  <input
+                    type="text"
+                    placeholder="es. Serie C Maschile"
+                    value={newMatchData.category || ''}
+                    onChange={(e) => setNewMatchData({ ...newMatchData, category: e.target.value })}
                     className="w-full bg-[#0b0e14] border border-slate-800 rounded-xl px-3 py-2 text-white focus:outline-none focus:border-amber-500"
                   />
                 </div>
@@ -1021,9 +1165,9 @@ export const MatchCalendar: React.FC<MatchCalendarProps> = ({
                   <label className="block text-slate-400 mb-1 font-medium">Campionato</label>
                   <input
                     type="text"
-                    value={newMatchData.championship}
+                    value={newMatchData.championship || ''}
                     onChange={(e) => setNewMatchData({ ...newMatchData, championship: e.target.value })}
-                    className="w-full bg-[#0b0e14] border border-slate-800 rounded-xl px-3 py-2 text-white"
+                    className="w-full bg-[#0b0e14] border border-slate-800 rounded-xl px-3 py-2 text-white focus:outline-none focus:border-amber-500"
                   />
                 </div>
 
@@ -1031,9 +1175,9 @@ export const MatchCalendar: React.FC<MatchCalendarProps> = ({
                   <label className="block text-slate-400 mb-1 font-medium">Giornata / Turno</label>
                   <input
                     type="text"
-                    value={newMatchData.round}
+                    value={newMatchData.round || ''}
                     onChange={(e) => setNewMatchData({ ...newMatchData, round: e.target.value })}
-                    className="w-full bg-[#0b0e14] border border-slate-800 rounded-xl px-3 py-2 text-white"
+                    className="w-full bg-[#0b0e14] border border-slate-800 rounded-xl px-3 py-2 text-white focus:outline-none focus:border-amber-500"
                   />
                 </div>
 
@@ -1042,7 +1186,7 @@ export const MatchCalendar: React.FC<MatchCalendarProps> = ({
                   <select
                     value={newMatchData.isHome ? 'home' : 'away'}
                     onChange={(e) => setNewMatchData({ ...newMatchData, isHome: e.target.value === 'home' })}
-                    className="w-full bg-[#0b0e14] border border-slate-800 rounded-xl px-3 py-2 text-white"
+                    className="w-full bg-[#0b0e14] border border-slate-800 rounded-xl px-3 py-2 text-white focus:outline-none focus:border-amber-500"
                   >
                     <option value="home">In Casa (PalaVolley)</option>
                     <option value="away">In Trasferta</option>
@@ -1053,9 +1197,9 @@ export const MatchCalendar: React.FC<MatchCalendarProps> = ({
                   <label className="block text-slate-400 mb-1 font-medium">Nome Palazzetto / Palestra</label>
                   <input
                     type="text"
-                    value={newMatchData.locationName}
+                    value={newMatchData.locationName || ''}
                     onChange={(e) => setNewMatchData({ ...newMatchData, locationName: e.target.value })}
-                    className="w-full bg-[#0b0e14] border border-slate-800 rounded-xl px-3 py-2 text-white"
+                    className="w-full bg-[#0b0e14] border border-slate-800 rounded-xl px-3 py-2 text-white focus:outline-none focus:border-amber-500"
                   />
                 </div>
 
@@ -1063,26 +1207,38 @@ export const MatchCalendar: React.FC<MatchCalendarProps> = ({
                   <label className="block text-slate-400 mb-1 font-medium">Indirizzo Completo</label>
                   <input
                     type="text"
-                    value={newMatchData.locationAddress}
+                    value={newMatchData.locationAddress || ''}
                     onChange={(e) => setNewMatchData({ ...newMatchData, locationAddress: e.target.value })}
-                    className="w-full bg-[#0b0e14] border border-slate-800 rounded-xl px-3 py-2 text-white"
+                    className="w-full bg-[#0b0e14] border border-slate-800 rounded-xl px-3 py-2 text-white focus:outline-none focus:border-amber-500"
                   />
                 </div>
               </div>
 
+              {editingMatch && (
+                <p className="text-[11px] text-slate-400 bg-[#0b0e14] border border-slate-800/80 rounded-xl px-3 py-2">
+                  Le convocazioni, lo stato delle conferme atleti, il risultato e i dati scout già registrati resteranno invariati.
+                </p>
+              )}
+
               <div className="flex justify-end gap-2 pt-4 border-t border-slate-800">
                 <button
                   type="button"
-                  onClick={() => setShowAddMatchModal(false)}
-                  className="px-4 py-2 text-xs font-semibold text-slate-400 hover:text-white"
+                  onClick={closeMatchFormModal}
+                  disabled={isSavingMatch}
+                  className="px-4 py-2 text-xs font-semibold text-slate-400 hover:text-white cursor-pointer disabled:opacity-50"
                 >
                   Annulla
                 </button>
                 <button
                   type="submit"
-                  className="px-5 py-2 text-xs font-bold text-slate-950 bg-amber-500 hover:bg-amber-400 rounded-xl shadow-lg shadow-amber-500/20"
+                  disabled={isSavingMatch}
+                  className="px-5 py-2 text-xs font-bold text-slate-950 bg-amber-500 hover:bg-amber-400 rounded-xl shadow-lg shadow-amber-500/20 cursor-pointer disabled:opacity-60"
                 >
-                  Salva Partita
+                  {isSavingMatch
+                    ? 'Salvataggio...'
+                    : editingMatch
+                    ? 'Salva Modifiche'
+                    : 'Salva Partita'}
                 </button>
               </div>
             </form>
